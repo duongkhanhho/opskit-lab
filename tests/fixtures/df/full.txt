@@ -1,0 +1,4 @@
+Filesystem     1024-blocks     Used Available Capacity Mounted on
+/dev/sda1         61255492 56970112   4285380      93% /
+/dev/sdb1        103081248 87619060  15462188      85% /data
+/dev/sdc1         20511312 10255656  10255656      50% /mnt/my disk
