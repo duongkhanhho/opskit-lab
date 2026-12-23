@@ -2,19 +2,43 @@ name: ci
 on: [push, pull_request]
 
 jobs:
-    python:
-        runs-on: ubuntu-latest
-        strategy:
-            matrix:
-                python-version: ["3.10", "3.12"]
-        steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-python@v5
-              with:
-                python-version: ${{ matrix.python-version }}
-            - run: pip install -e ".[dev]"
-            - run: ruff check .
-            - run: ruff format --check .
-            - run: pytest -q
-            - name: Smoke test on the runner itself
-              run: opskit-check --local --no-color || test $? -lt 3
+  python:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -q
+      # The runner is a real Linux host: the checks must work on it. WARNING or
+      # CRITICAL are fine here (exit 1, 2); UNKNOWN (3) means a check is broken.
+      - name: Smoke test on the runner itself
+        run: opskit-check --local --no-color || test $? -lt 3
+
+  bash:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y bats rsync shellcheck
+      - run: shellcheck backup/opskit-backup backup/tests/backup.bats deploy/libexec/deleted-open scripts/*.sh
+      - run: bats backup/tests
+
+  ansible:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: deploy/ansible
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The full ansible package bundles ansible.posix (authorized_key, used by the role).
+      - run: pip install ansible ansible-lint
+      - run: ansible-lint --offline site.yml roles/opskit
