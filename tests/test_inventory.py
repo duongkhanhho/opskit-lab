@@ -79,6 +79,7 @@ def test_select_by_group_and_name():
     [
         "- web01\n- web02\n",  # root is not a mapping
         "servers: {}\n",  # unknown top-level key
+        "groups: [web01]\n",  # section is not a mapping
         "groups: {web: {hosts: [web01], usr: opskit}}\n",  # unknown key in a section
         "hosts: {web01: {checks: {dsik: {warn: 1}}}}\n",  # unknown check
         "hosts: {web01: {checks: {disk: 70}}}\n",  # check config is not a mapping

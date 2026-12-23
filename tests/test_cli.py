@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 import pytest
 
@@ -107,3 +108,47 @@ def test_inventory_mode_select_group(two_hosts, capsys):
 def test_unknown_host_or_group_returns_unknown(two_hosts, capsys):
     assert main(["-i", two_hosts, "--host", "web99"]) == 3
     assert "web99" in capsys.readouterr().err
+
+
+def test_local_mode_needs_linux(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert main(["--local"]) == 3
+    assert "needs Linux" in capsys.readouterr().err
+
+
+def test_local_mode_reports_this_host(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(cli.socket, "gethostname", lambda: "box")
+    monkeypatch.setattr(cli, "local_runner", lambda timeout: timeout)
+
+    def fake_run_host(run, names, overrides):
+        assert run == 5.0  # --timeout reaches the runner
+        assert names == ["load"]
+        return [Result("load", Status.CRITICAL, "fake")]
+
+    monkeypatch.setattr(cli, "run_host", fake_run_host)
+    assert main(["--local", "--only", "load", "--timeout", "5", "--no-color"]) == 2
+    assert "== box: CRITICAL" in capsys.readouterr().out
+
+
+def test_workers_option(two_hosts, capsys):
+    assert main(["-i", two_hosts, "--workers", "1", "--json"]) == 1
+    assert len(json.loads(capsys.readouterr().out)["hosts"]) == 2
+
+
+def test_crash_exits_unknown_not_warning(two_hosts, monkeypatch, capsys):
+    def broken(*args, **kwargs):
+        raise RuntimeError("bug in opskit")
+
+    monkeypatch.setattr(cli, "run_host", broken)
+    assert main(["-i", two_hosts]) == 3
+    assert "RuntimeError: bug in opskit" in capsys.readouterr().err
+
+
+def test_python_dash_m_opskit():
+    import subprocess
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "opskit", "--version"], capture_output=True, text=True, check=False
+    )
+    assert (proc.returncode, proc.stdout.strip()) == (0, "opskit-check 1.0.0")

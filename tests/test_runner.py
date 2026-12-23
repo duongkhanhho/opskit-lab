@@ -113,3 +113,21 @@ def test_config_precedence_defaults_inventory_cli():
     assert result.status is Status.WARNING  # inventory 70 beats the default 80
     [result] = run_host(run, ["disk"], host_checks=inventory, overrides={"disk": {"warn": 80}})
     assert result.status is Status.OK  # CLI 80 beats the inventory
+
+
+# --- report ----------------------------------------------------------------------
+
+
+def test_report_quiet_color_and_empty_host():
+    from opskit.report import as_table
+
+    report = [
+        ("web01", [Result("load", Status.OK, "fine"), Result("disk", Status.WARNING, "92%", "/")]),
+        ("db01", []),  # nothing was checked: UNKNOWN, not OK
+    ]
+    plain = as_table(report, quiet=True)
+    assert "load" not in plain
+    assert "== db01: UNKNOWN" in plain
+    assert plain.endswith("-- 2 host(s): 1 WARNING, 1 UNKNOWN")
+    assert "\033[" not in plain
+    assert "\033[33mWARNING" in as_table(report, color=True)
