@@ -70,3 +70,33 @@ def test_inodes_dynamic_filesystem_is_not_an_error():
 def test_inodes_exhausted():
     results = inodes.parse(fixture("df/inodes_exhausted.txt"), inodes.DEFAULTS)
     assert max(r.status for r in results) is Status.CRITICAL
+
+
+def test_memory_without_memavailable_is_unknown():
+    # Kernels older than 3.14 do not report MemAvailable; MemFree would be misleading.
+    [result] = memory.parse(fixture("meminfo/old_kernel.txt"), memory.DEFAULTS)
+    assert result.status is Status.UNKNOWN
+
+
+def test_disk_empty_output_is_unknown():
+    header = "Filesystem     1024-blocks     Used Available Capacity Mounted on\n"
+    [result] = disk.parse(header, disk.DEFAULTS)
+    assert result.status is Status.UNKNOWN
+
+
+def test_disk_reports_a_bind_mounted_device_once():
+    output = (
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+        "/dev/vdb1  100 95 5 95% /\n"
+        "/dev/vdb1  100 95 5 95% /mnt/machines/lab\n"
+        "/dev/vdc1  100 10 90 10% /data\n"
+    )
+    results = disk.parse(output, disk.DEFAULTS)
+    assert [r.target for r in results] == ["/", "/data"]
+
+
+@pytest.mark.parametrize("check", [disk, inodes])
+def test_df_commands_time_out_and_skip_shared_filesystems(check):
+    cmd = check.command(check.DEFAULTS)
+    assert cmd.startswith("timeout 10 df -P")
+    assert "-x virtiofs" in cmd and "-x overlay" in cmd

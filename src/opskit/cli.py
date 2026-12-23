@@ -19,24 +19,24 @@ def parse_overrides(items: list[str]) -> dict[str, dict[str, float]]:
         key, _, value = item.partition("=")
         check, _, level = key.partition(".")
         if check not in ALL or level not in ("warn", "crit") or not value:
-            raise ValueError(f"ngưỡng không hợp lệ: {item!r}")
-        overrides.setdefault(check, {})[level] = float(value)
+            raise ValueError(f"invalid threshold: {item!r}")
+        overrides.setdefault(check, {})[level] = float(value)  # ValueError if not a number
     return overrides
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="opskit-check", description="Kiểm tra sức khỏe máy Linux.")
-    p.add_argument("--local", action="store_true", help="kiểm tra chính máy đang chạy lệnh")
-    p.add_argument("--only", help="các kiểm tra cần chạy, phân cách bằng dấu phẩy")
+    p = argparse.ArgumentParser(prog="opskit-check", description="Agentless Linux health checks.")
+    p.add_argument("--local", action="store_true", help="check the machine this command runs on")
+    p.add_argument("--only", help="comma-separated checks to run")
     p.add_argument(
         "--threshold",
         action="append",
         default=[],
         metavar="CHECK.LEVEL=VALUE",
-        help="ghi đè ngưỡng, ví dụ disk.warn=70 (dùng được nhiều lần)",
+        help="override a threshold, e.g. disk.warn=70 (repeatable)",
     )
-    p.add_argument("--json", action="store_true", help="xuất JSON")
-    p.add_argument("--no-color", action="store_true", help="tắt màu")
+    p.add_argument("--json", action="store_true", help="print JSON")
+    p.add_argument("--no-color", action="store_true", help="disable colors")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -46,15 +46,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if not args.local:
-        parser.error("bản hiện tại mới hỗ trợ --local")
+        parser.error("only --local is supported for now")
     if not sys.platform.startswith("linux"):
-        print("opskit-check --local cần chạy trên Linux (đọc /proc).", file=sys.stderr)
+        # The checks read /proc and use GNU coreutils, which only exist on Linux.
+        print("opskit-check --local needs Linux (it reads /proc).", file=sys.stderr)
         return int(Status.UNKNOWN)
 
     names = args.only.split(",") if args.only else list(ALL)
     unknown = [n for n in names if n not in ALL]
     if unknown:
-        parser.error(f"kiểm tra không tồn tại: {', '.join(unknown)}")
+        parser.error(f"unknown check: {', '.join(unknown)}")
     try:
         overrides = parse_overrides(args.threshold)
     except ValueError as exc:
@@ -66,4 +67,5 @@ def main(argv: list[str] | None = None) -> int:
         print(as_json(host, results))
     else:
         print(as_table(host, results, color=sys.stdout.isatty() and not args.no_color))
+    # Nagios convention: the exit code is the worst status (0 OK .. 3 UNKNOWN).
     return int(overall(results))

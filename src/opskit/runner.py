@@ -8,21 +8,29 @@ from .checks.base import Result, Status
 from .transport import CommandError
 
 Runner = Callable[[str], str]
+# What a parser raises on output it does not understand. Anything else is a bug
+# in opskit and should crash loudly instead of hiding behind UNKNOWN.
 PARSE_ERRORS = (ValueError, IndexError, KeyError, ZeroDivisionError)
 
 
-def run_checks(
-    run: Runner, names: list[str], overrides: dict[str, dict[str, float]]
-) -> list[Result]:
+def check_config(name: str, overrides: dict[str, dict]) -> dict:
+    """Defaults of the check, then CLI overrides on top."""
+    return {**ALL[name].DEFAULTS, **overrides.get(name, {})}
+
+
+def run_checks(run: Runner, names: list[str], overrides: dict[str, dict]) -> list[Result]:
     results: list[Result] = []
     for name in names:
         check = ALL[name]
-        thresholds = {**check.DEFAULTS, **overrides.get(name, {})}
+        cfg = check_config(name, overrides)
+        if hasattr(check, "enabled") and not check.enabled(cfg):
+            continue
+        # One failing check becomes one UNKNOWN result; the other checks still run.
         try:
-            output = run(check.COMMAND)
-            results.extend(check.parse(output, thresholds))
+            output = run(check.command(cfg))
+            results.extend(check.parse(output, cfg))
         except (CommandError, subprocess.TimeoutExpired) as exc:
-            results.append(Result(name, Status.UNKNOWN, f"không chạy được lệnh: {exc}"))
+            results.append(Result(name, Status.UNKNOWN, f"command failed: {exc}"))
         except PARSE_ERRORS as exc:
-            results.append(Result(name, Status.UNKNOWN, f"không đọc được kết quả: {exc!r}"))
+            results.append(Result(name, Status.UNKNOWN, f"cannot parse output: {exc!r}"))
     return results

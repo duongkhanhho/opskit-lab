@@ -2,9 +2,12 @@
 
 from dataclasses import dataclass, field
 from enum import IntEnum
+from typing import Any
 
 
 class Status(IntEnum):
+    # Values are the Nagios plugin exit codes, so the worst status can be returned
+    # directly as the process exit code.
     OK = 0
     WARNING = 1
     CRITICAL = 2
@@ -17,7 +20,7 @@ class Result:
     status: Status
     message: str
     target: str = ""
-    metrics: dict[str, float] = field(default_factory=dict)
+    metrics: dict[str, Any] = field(default_factory=dict)  # numbers, or lists of names
 
 
 def grade(value: float, warn: float, crit: float, *, higher_is_worse: bool = True) -> Status:

@@ -1,0 +1,5 @@
+MemTotal:        2048000 kB
+MemFree:          102400 kB
+Buffers:           51200 kB
+Cached:           819200 kB
+SwapTotal:             0 kB
