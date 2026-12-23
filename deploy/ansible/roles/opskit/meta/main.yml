@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  role_name: opskit
+  author: opskit-lab
+  description: Agentless health checks (opskit-check) and rsync snapshot backups (opskit-backup)
+  license: NONE # SPDX for "no license granted": the repository has no LICENSE file
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+  galaxy_tags: [monitoring, backup, rsync, systemd]
+dependencies: []

@@ -1,0 +1,54 @@
+---
+- name: Install opskit-backup
+  ansible.builtin.copy:
+    src: "{{ opskit_repo_dir }}/backup/opskit-backup"
+    dest: /usr/local/bin/opskit-backup
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Decide whether the backups go to another host
+  ansible.builtin.set_fact:
+    opskit_backup_remote: "{{ opskit_backup_dest is search('^[^/:]+:/') }}"
+
+# In a separate file: delegate_to is templated even for a skipped task, so the
+# remote tasks must not be read at all when opskit_backup_host is empty.
+- name: Set up the remote backup destination
+  ansible.builtin.include_tasks: backup_remote.yml
+  when: opskit_backup_remote | bool
+
+- name: Write the backup configuration
+  ansible.builtin.template:
+    src: backup.conf.j2
+    dest: /etc/opskit/backup.conf
+    owner: root
+    group: root
+    mode: "0600" # sourced as bash by root: nobody else may write or read it
+
+- name: Install the opskit-backup service
+  ansible.builtin.copy:
+    src: "{{ opskit_repo_dir }}/deploy/systemd/opskit-backup.service"
+    dest: /etc/systemd/system/opskit-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: [systemd]
+
+- name: Install the opskit-backup timer
+  ansible.builtin.template:
+    src: opskit-backup.timer.j2
+    dest: /etc/systemd/system/opskit-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+  tags: [systemd]
+
+- name: Enable the opskit-backup timer
+  ansible.builtin.systemd_service:
+    name: opskit-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [systemd]

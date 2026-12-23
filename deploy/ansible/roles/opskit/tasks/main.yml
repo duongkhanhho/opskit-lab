@@ -1,0 +1,11 @@
+---
+- name: Install what every host needs
+  ansible.builtin.import_tasks: common.yml
+
+- name: Install opskit-check
+  ansible.builtin.include_tasks: check.yml
+  when: opskit_check_enabled | bool
+
+- name: Install opskit-backup
+  ansible.builtin.include_tasks: backup.yml
+  when: opskit_backup_enabled | bool

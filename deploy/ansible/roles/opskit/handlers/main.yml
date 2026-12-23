@@ -1,0 +1,10 @@
+---
+- name: Reinstall opskit-check
+  ansible.builtin.command: >-
+    {{ opskit_check_prefix }}/venv/bin/pip install --quiet --no-deps --force-reinstall
+    {{ opskit_check_prefix }}/src
+  changed_when: true
+
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true

@@ -1,0 +1,4 @@
+---
+# Only web01 has /srv/data (test data from scripts/orb-lab.sh). A missing source
+# makes rsync fail, and the backup with it, so it is listed only here.
+opskit_backup_sources: [/etc, /home, /srv/data]

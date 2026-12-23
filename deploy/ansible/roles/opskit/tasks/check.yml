@@ -1,0 +1,90 @@
+---
+- name: Install packages for the check controller
+  ansible.builtin.apt:
+    name: [python3-venv, openssh-client]
+    state: present
+    cache_valid_time: 3600
+
+- name: Give the opskit user an ssh key
+  ansible.builtin.user:
+    name: "{{ opskit_user }}"
+    generate_ssh_key: true
+    ssh_key_type: ed25519
+    ssh_key_file: .ssh/id_ed25519
+  register: opskit_controller_user
+
+- name: Remember the controller's public key for the targets
+  ansible.builtin.set_fact:
+    opskit_controller_pubkey: "{{ opskit_controller_user.ssh_public_key }}"
+
+- name: Create the install directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ opskit_check_prefix }}"
+    - "{{ opskit_check_prefix }}/src"
+    - "{{ opskit_check_prefix }}/src/src"
+
+- name: Copy the package metadata
+  ansible.builtin.copy:
+    src: "{{ opskit_repo_dir }}/{{ item }}"
+    dest: "{{ opskit_check_prefix }}/src/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [pyproject.toml, README.md] # pip needs README.md: pyproject declares it
+  notify: Reinstall opskit-check
+
+# Only src/opskit: pip writes src/opskit.egg-info next to it on the target, and
+# copying the whole src/ would then report a change on every run.
+- name: Copy the opskit package
+  ansible.builtin.copy:
+    src: "{{ opskit_repo_dir }}/src/opskit"
+    dest: "{{ opskit_check_prefix }}/src/src/"
+    owner: root
+    group: root
+    mode: "u=rwX,go=rX"
+    directory_mode: "0755"
+  notify: Reinstall opskit-check
+
+- name: Create the virtualenv
+  ansible.builtin.command: python3 -m venv {{ opskit_check_prefix }}/venv
+  args:
+    creates: "{{ opskit_check_prefix }}/venv/bin/python"
+
+- name: Install opskit-check into the virtualenv
+  ansible.builtin.command: "{{ opskit_check_prefix }}/venv/bin/pip install --quiet {{ opskit_check_prefix }}/src"
+  args:
+    creates: "{{ opskit_check_prefix }}/venv/bin/opskit-check"
+
+- name: Write the inventory of hosts to check
+  ansible.builtin.copy:
+    # sort_keys=False keeps the group order, which is the report order.
+    content: "{{ opskit_check_inventory | to_nice_yaml(indent=2, sort_keys=False) }}"
+    dest: /etc/opskit/hosts.yaml
+    owner: root
+    group: "{{ opskit_user }}"
+    mode: "0640"
+
+- name: Install the opskit-check units
+  ansible.builtin.copy:
+    src: "{{ opskit_repo_dir }}/deploy/systemd/{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [opskit-check.service, opskit-check.timer]
+  notify: Reload systemd
+  tags: [systemd]
+
+- name: Enable the opskit-check timer
+  ansible.builtin.systemd_service:
+    name: opskit-check.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [systemd]

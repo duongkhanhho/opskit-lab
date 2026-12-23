@@ -1,0 +1,51 @@
+---
+- name: Check that the backup host is set
+  ansible.builtin.assert:
+    that: opskit_backup_host | length > 0
+    fail_msg: opskit_backup_dest is remote, so opskit_backup_host must name the backup host
+
+- name: Create the ssh key used for backups
+  ansible.builtin.command: >-
+    ssh-keygen -q -t ed25519 -N "" -C "opskit-backup@{{ inventory_hostname }}"
+    -f /etc/opskit/backup_ed25519
+  args:
+    creates: /etc/opskit/backup_ed25519
+
+- name: Read the backup public key
+  ansible.builtin.slurp:
+    src: /etc/opskit/backup_ed25519.pub
+  register: opskit_backup_pubkey
+
+- name: Create the backup root on the backup host
+  ansible.builtin.file:
+    path: "{{ opskit_backup_root }}"
+    state: directory
+    owner: "{{ opskit_user }}"
+    group: "{{ opskit_user }}"
+    mode: "0750"
+  delegate_to: "{{ opskit_backup_host }}"
+
+# restrict: no port, agent or X11 forwarding and no pty for this key.
+- name: Authorize the backup key on the backup host
+  ansible.posix.authorized_key:
+    user: "{{ opskit_user }}"
+    key: "{{ opskit_backup_pubkey.content | b64decode }}"
+    key_options: restrict
+    state: present
+  delegate_to: "{{ opskit_backup_host }}"
+
+# The backup service runs with ProtectHome=read-only, so ssh cannot record the
+# backup host in /root/.ssh/known_hosts. Pin its key system-wide instead, read
+# from the backup host itself over Ansible's own authenticated connection.
+- name: Read the backup host's ssh host key
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: opskit_backup_hostkey
+  delegate_to: "{{ opskit_backup_host }}"
+
+- name: Trust the backup host's ssh key
+  ansible.builtin.known_hosts:
+    path: /etc/ssh/ssh_known_hosts
+    name: "{{ opskit_backup_host }}"
+    key: "{{ opskit_backup_host }} {{ (opskit_backup_hostkey.content | b64decode).split()[:2] | join(' ') }}"
+    state: present

@@ -1,0 +1,57 @@
+---
+- name: Install packages used by the checks and backups
+  ansible.builtin.apt:
+    name: [rsync, sudo, openssl, iproute2]
+    state: present
+    cache_valid_time: 3600
+
+- name: Create the opskit system user
+  ansible.builtin.user:
+    name: "{{ opskit_user }}"
+    system: true
+    home: "{{ opskit_home }}"
+    create_home: true
+    shell: /bin/bash
+    password: "!" # locked: ssh keys only, no password login
+  register: opskit_user_result
+
+- name: Authorize ssh keys for the opskit user
+  ansible.posix.authorized_key:
+    user: "{{ opskit_user }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ opskit_authorized_keys }}"
+
+- name: Create the directory for the root helper
+  ansible.builtin.file:
+    path: /usr/local/libexec/opskit
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the deleted-open root helper
+  ansible.builtin.copy:
+    src: "{{ opskit_repo_dir }}/deploy/libexec/deleted-open"
+    dest: /usr/local/libexec/opskit/deleted-open
+    owner: root
+    group: root
+    mode: "0755"
+
+# The only root access opskit gets: this one fixed, argument-less, root-owned helper.
+- name: Allow opskit to run the helper, and nothing else, as root
+  ansible.builtin.copy:
+    content: "{{ opskit_user }} ALL=(root) NOPASSWD: /usr/local/libexec/opskit/deleted-open\n"
+    dest: /etc/sudoers.d/opskit
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s # a broken sudoers file would lock everyone out of sudo
+
+- name: Create /etc/opskit
+  ansible.builtin.file:
+    path: /etc/opskit
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"

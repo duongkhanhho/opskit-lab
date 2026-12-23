@@ -1,0 +1,27 @@
+---
+# Root of the opskit-lab repository on the Ansible controller (files are copied from it).
+opskit_repo_dir: "{{ role_path }}/../../../.."
+
+# Unprivileged user that runs the checks and owns remote backups.
+opskit_user: opskit
+opskit_home: /var/lib/opskit
+# Public keys allowed to log in as opskit (the check controller's key).
+opskit_authorized_keys: []
+
+# opskit-check: install on the controller only.
+opskit_check_enabled: false
+opskit_check_prefix: /opt/opskit
+# Rendered to /etc/opskit/hosts.yaml; same format as examples/hosts.yaml.
+opskit_check_inventory: {}
+
+# opskit-backup
+opskit_backup_enabled: true
+opskit_backup_sources: [/etc, /home]
+opskit_backup_excludes: ["/home/*/.cache"]
+# Local path, or user@host:/path for a remote backup host.
+opskit_backup_dest: /var/backups/opskit
+opskit_backup_keep: 7
+opskit_backup_on_calendar: "*-*-* 02:30:00"
+# Remote backups: the host that stores them, and the directory there.
+opskit_backup_host: ""
+opskit_backup_root: /srv/backups

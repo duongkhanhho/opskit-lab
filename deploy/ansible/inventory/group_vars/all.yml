@@ -1,0 +1,28 @@
+---
+# Backups: every host sends its snapshots to backup01 over ssh.
+opskit_backup_host: backup01.orb.local
+opskit_backup_dest: "opskit@backup01.orb.local:/srv/backups/{{ inventory_hostname_short }}"
+opskit_backup_sources: [/etc, /home]
+
+# Checks: rendered to /etc/opskit/hosts.yaml on the controller (see examples/hosts.yaml).
+opskit_check_inventory:
+  defaults:
+    user: opskit
+    options: [StrictHostKeyChecking=accept-new]
+    checks:
+      systemd:
+        ignore: [motd-news.service]
+  groups:
+    web:
+      hosts: [web01.orb.local]
+      checks:
+        ports: {expected: [22, 80]}
+    db:
+      hosts: [db01.orb.local]
+      checks:
+        ports: {expected: [22]}
+    backup:
+      hosts: [backup01.orb.local]
+      checks:
+        disk: {warn: 70, crit: 85}
+        ports: {expected: [22]}

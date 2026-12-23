@@ -1,0 +1,19 @@
+---
+# Play 1 must run first: it creates the controller's ssh key that play 2 authorizes.
+- name: Set up the opskit-check controller
+  hosts: opskit_controller
+  become: true
+  roles:
+    - role: opskit
+      vars:
+        opskit_check_enabled: true
+        opskit_backup_enabled: false
+
+- name: Set up the hosts that are checked and backed up
+  hosts: opskit_targets
+  become: true
+  roles:
+    - role: opskit
+      vars:
+        opskit_authorized_keys:
+          - "{{ hostvars[groups['opskit_controller'][0]].opskit_controller_pubkey }}"

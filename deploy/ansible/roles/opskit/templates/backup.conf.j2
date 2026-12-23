@@ -1,0 +1,11 @@
+# Managed by Ansible (role opskit): local changes are overwritten.
+# Sourced as bash by opskit-backup, as root: keep it mode 0600.
+SOURCES=({% for item in opskit_backup_sources %}{{ item | quote }}{{ " " if not loop.last }}{% endfor %})
+EXCLUDES=({% for item in opskit_backup_excludes %}{{ item | quote }}{{ " " if not loop.last }}{% endfor %})
+DEST={{ opskit_backup_dest | quote }}
+KEEP={{ opskit_backup_keep | int }}
+{% if opskit_backup_remote | bool %}
+SSH_KEY=/etc/opskit/backup_ed25519
+SSH_OPTS=(-o StrictHostKeyChecking=accept-new)
+{% endif %}
+LOCK_FILE=/run/lock/opskit-backup.lock

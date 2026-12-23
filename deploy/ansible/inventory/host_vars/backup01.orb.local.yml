@@ -1,0 +1,3 @@
+---
+# The backup host keeps its own snapshots locally.
+opskit_backup_dest: /var/backups/opskit
