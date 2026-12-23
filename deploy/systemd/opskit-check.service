@@ -1,0 +1,21 @@
+[Unit]
+Description=opskit health checks over ssh
+Documentation=https://github.com/duongkhanhho/opskit-lab
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=opskit
+Group=opskit
+ExecStart=/opt/opskit/venv/bin/opskit-check --inventory /etc/opskit/hosts.yaml --quiet --no-color
+# Exit codes follow Nagios: 1 (WARNING) is not a failure of this unit. CRITICAL (2)
+# and UNKNOWN (3) leave the unit failed, so opskit's own systemd check reports it
+# and `systemctl --failed` shows it.
+SuccessExitStatus=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+# ssh records the hosts' keys in ~opskit/.ssh/known_hosts.
+ReadWritePaths=/var/lib/opskit

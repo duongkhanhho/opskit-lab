@@ -1,0 +1,10 @@
+[Unit]
+Description=Run opskit health checks every 15 minutes
+
+[Timer]
+OnBootSec=2min
+# Counted from the last run, so a slow run never overlaps the next one.
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,22 @@
+[Unit]
+Description=opskit snapshot backup (rsync --link-dest)
+Documentation=https://github.com/duongkhanhho/opskit-lab
+# A remote DEST needs the network; harmless for a local one.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Root, to read every file under SOURCES with its owner and mode.
+ExecStart=/usr/local/bin/opskit-backup run --config /etc/opskit/backup.conf
+# Stay out of the way of the real workload.
+Nice=10
+IOSchedulingClass=idle
+# Hardening: the backup reads the whole system, but only needs to write to DEST
+# (/var/backups or a remote host), /run/lock and its temp files.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
