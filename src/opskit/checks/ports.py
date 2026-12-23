@@ -60,6 +60,11 @@ def parse(output: str, cfg: dict) -> list[Result]:
         status = Status.WARNING
     else:
         status = Status.OK
-    message = "; ".join(problems) or f"listening: {', '.join(map(str, sorted(listening)))}"
+    if problems:
+        message = "; ".join(problems)
+    elif listening:
+        message = f"listening: {', '.join(map(str, sorted(listening)))}"
+    else:
+        message = "no listening TCP ports"
     metrics = {"listening": sorted(listening), "missing": missing, "unexpected": unexpected}
     return [Result(NAME, status, message, metrics=metrics)]

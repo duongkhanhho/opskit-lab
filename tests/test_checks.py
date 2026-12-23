@@ -139,6 +139,11 @@ def test_ports_without_policy_only_lists():
     assert result.metrics["listening"] == [22, 53, 80, 631, 9100]
 
 
+def test_ports_nothing_listening():
+    [result] = ports.parse("", ports.DEFAULTS)
+    assert (result.status, result.message) == (Status.OK, "no listening TCP ports")
+
+
 def test_ports_missing_expected_is_critical():
     result = ports_result(expected=[22, 443])
     assert result.status is Status.CRITICAL
