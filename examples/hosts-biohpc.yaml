@@ -1,0 +1,33 @@
+# Inventory for BioHPC-Lab: bastion login01 and compute nodes node01-03.
+#
+#   opskit-check -i examples/hosts-biohpc.yaml
+#
+# The BioHPC-Lab ssh config defines the hosts, users, keys and "ProxyJump login01"
+# for the nodes; opskit runs the system ssh, so it reaches the nodes through the
+# bastion without any code for it.
+
+defaults:
+  ssh_config: ~/infra-projects/biohpc-lab/ssh/config
+  options:
+    - StrictHostKeyChecking=accept-new
+
+groups:
+  bastion:
+    hosts: [login01]
+    checks:
+      ports:
+        expected: [22, 53, 6817] # sshd, DNS, slurmctld
+
+  compute:
+    hosts: [node01, node02, node03]
+    checks:
+      disk: {warn: 75, crit: 85}
+      ports:
+        expected: [22, 6818] # sshd, slurmd
+        allowed:
+          - 3300 # Ceph MON (msgr2)
+          - 6789 # Ceph MON (msgr1)
+          - "6800-7300" # Ceph OSD and MGR daemons
+          - 8443 # Ceph dashboard
+          - 9283 # Ceph MGR prometheus module
+          - "60001-60100" # srun ports (SrunPortRange)

@@ -102,3 +102,11 @@ def test_load_inventory_errors(tmp_path):
     bad.write_text("hosts: [unclosed\n")
     with pytest.raises(InventoryError):
         load_inventory(str(bad))
+
+
+@pytest.mark.parametrize("name", ["hosts.yaml", "hosts-biohpc.yaml"])
+def test_example_inventories_are_valid(name):
+    from pathlib import Path
+
+    hosts = load_inventory(str(Path(__file__).parents[1] / "examples" / name))
+    assert hosts

@@ -1,0 +1,40 @@
+# Inventory for the OrbStack lab created by scripts/orb-lab.sh.
+#
+#   opskit-check -i examples/hosts.yaml
+#   opskit-check -i examples/hosts.yaml --group web --only ports,systemd --json
+#
+# Precedence: defaults < each group of the host (file order) < hosts.<name> < --threshold.
+# Check settings merge per check; a list replaces the list of an earlier layer.
+
+defaults:
+  # The unprivileged user created by the Ansible role. Until the role has run,
+  # comment this line out to connect as your own user.
+  user: opskit
+  options:
+    # Trust a lab machine's host key on first contact, but still refuse a changed key.
+    - StrictHostKeyChecking=accept-new
+  checks:
+    systemd:
+      # Ubuntu's news fetcher for the login banner; failing does not affect any service.
+      ignore: [motd-news.service]
+
+groups:
+  web:
+    hosts: [web01.orb.local]
+    checks:
+      ports: {expected: [22, 80]} # sshd, nginx
+  db:
+    hosts: [db01.orb.local]
+    checks:
+      ports: {expected: [22]}
+  backup:
+    hosts: [backup01.orb.local]
+    checks:
+      disk: {warn: 70, crit: 85} # snapshots keep growing: warn earlier here
+      ports: {expected: [22]}
+
+hosts:
+  # Per-host settings. cert_expiry only runs on hosts that list certificate paths:
+  # web01.orb.local:
+  #   checks:
+  #     cert_expiry: {paths: [/etc/ssl/certs/web01.pem]}
