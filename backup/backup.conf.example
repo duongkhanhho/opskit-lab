@@ -1,0 +1,34 @@
+# Configuration for opskit-backup (default path: /etc/opskit/backup.conf).
+#
+# WARNING: this file is SOURCED AS BASH, usually by root. Anyone who can write it
+# can run commands as root, so opskit-backup refuses it when group or others can
+# write it. Install it as:
+#   install -m 0600 -o root -g root backup.conf.example /etc/opskit/backup.conf
+
+# Directories to back up, as absolute paths. Each keeps its full path inside a
+# snapshot (rsync --relative): /etc is stored as <snapshot>/etc.
+SOURCES=(/etc /home)
+
+# rsync exclude patterns (anchored at /, because of --relative).
+EXCLUDES=("/home/*/.cache")
+
+# Where the snapshots live:
+#   a local absolute path:   DEST=/var/backups/opskit
+#   a remote path over ssh:  DEST=opskit@backup01.orb.local:/srv/backups/web01
+DEST=/var/backups/opskit
+
+# Number of snapshots to keep. After each successful run the oldest ones beyond
+# KEEP are deleted; nothing else in DEST is ever touched.
+KEEP=7
+
+# Remote DEST only: the private key, and extra ssh options.
+SSH_KEY=""
+# SSH_KEY=/etc/opskit/backup_ed25519
+SSH_OPTS=()
+# SSH_OPTS=(-o StrictHostKeyChecking=accept-new)
+
+# Extra rsync options, e.g. RSYNC_EXTRA=(--bwlimit=20M)
+RSYNC_EXTRA=()
+
+# While one run holds this lock, another run exits with code 75.
+LOCK_FILE=/run/lock/opskit-backup.lock

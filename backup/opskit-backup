@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+# opskit-backup: incremental snapshot backups with rsync --link-dest.
+#
+# Every snapshot is a complete directory tree named by its UTC time
+# (20260101T023000Z). Files unchanged since the previous snapshot are hard links
+# to it, so each snapshot costs only what changed, yet any single snapshot can be
+# browsed or restored with plain cp/rsync, and deleting old ones is just rm -rf.
+#
+# Snapshots live in DEST: a local directory, or host:/path reached over ssh.
+#
+# shellcheck disable=SC2016
+# SC2016: the snippets run on the destination (by on_dest) are single-quoted on
+# purpose: their $1, $2 must expand there, from the arguments, not here.
+set -euo pipefail
+
+VERSION=1.0.0
+PROG=opskit-backup
+STAMP_RE='^[0-9]{8}T[0-9]{6}Z$'
+PARTIAL_RE='^[0-9]{8}T[0-9]{6}Z\.partial$'
+
+usage() {
+  cat <<EOF
+usage: $PROG [-c|--config FILE] [-n|--dry-run] [-h] [-V] COMMAND
+
+commands:
+  run          take a snapshot, then delete snapshots beyond KEEP
+  list         show snapshots, oldest first, with the space each one adds
+  verify [N]   restore N random files (default 20) from the latest snapshot
+               and compare them with the live files
+
+options:
+  -c, --config FILE   configuration (default /etc/opskit/backup.conf)
+  -n, --dry-run       show what run would do, change nothing
+  -h, --help          show this help
+  -V, --version       show the version
+
+exit codes: 0 ok, 1 failed, 2 usage or configuration error, 75 another run holds the lock
+EOF
+}
+
+log() {
+  printf '%s %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PROG" "$*" >&2
+  # Under systemd, stderr already goes to the journal (INVOCATION_ID is set);
+  # from cron or a shell, also send it to syslog. A missing logger is not an error.
+  if [[ -z ${INVOCATION_ID:-} ]]; then
+    logger -t "$PROG" -- "$*" 2>/dev/null || true
+  fi
+}
+
+die() {
+  local code=$1
+  shift
+  log "error: $*"
+  exit "$code"
+}
+
+# --- configuration ---------------------------------------------------------------
+
+load_config() {
+  [[ -f $CONFIG ]] || die 2 "config not found: $CONFIG"
+  local perms
+  perms=$(stat -c %a -- "$CONFIG")
+  # The config is sourced as bash, usually by root: whoever can write it can run
+  # commands as root. Refuse it if group or others may write it.
+  if (((8#$perms & 8#022) != 0)); then
+    die 2 "$CONFIG is writable by group or others (mode $perms): chmod 600 it"
+  fi
+
+  SOURCES=() EXCLUDES=() DEST="" KEEP=7 SSH_KEY="" SSH_OPTS=() RSYNC_EXTRA=()
+  LOCK_FILE=/run/lock/opskit-backup.lock
+  # shellcheck source=/dev/null
+  source "$CONFIG"
+
+  ((${#SOURCES[@]} > 0)) || die 2 "SOURCES is empty"
+  local src
+  for src in "${SOURCES[@]}"; do
+    [[ $src == /* ]] || die 2 "SOURCES must be absolute paths: $src"
+  done
+  [[ -n $DEST ]] || die 2 "DEST is not set"
+  [[ $KEEP =~ ^[1-9][0-9]*$ ]] || die 2 "KEEP must be a positive integer: $KEEP"
+
+  if [[ $DEST =~ ^([^/:]+):(/.*)$ ]]; then # host:/path or user@host:/path
+    REMOTE=${BASH_REMATCH[1]}
+    DEST_PATH=${BASH_REMATCH[2]}
+  else
+    REMOTE=""
+    DEST_PATH=$DEST
+    [[ $DEST_PATH == /* ]] || die 2 "DEST must be an absolute path or host:/path: $DEST"
+  fi
+
+  # BatchMode: fail instead of waiting for a password nobody will type.
+  SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+  if [[ -n $SSH_KEY ]]; then
+    SSH+=(-i "$SSH_KEY")
+  fi
+  SSH+=("${SSH_OPTS[@]}")
+}
+
+# Run a bash snippet where the snapshots live, with arguments as $1, $2, ...
+on_dest() {
+  local script=$1
+  shift
+  if [[ -n $REMOTE ]]; then
+    # ssh joins its arguments into one remote command line, so quote each one.
+    "${SSH[@]}" "$REMOTE" "bash -s --$(printf ' %q' "$@")" <<<"$script"
+  else
+    bash -c "$script" _ "$@"
+  fi
+}
+
+# Arguments for rsync when DEST is remote. The receiving side runs as an
+# unprivileged user and cannot chown; --fake-super stores owner, group and mode
+# in extended attributes instead, and gives them back when we restore as root.
+remote_rsync_args() {
+  REMOTE_ARGS=()
+  if [[ -n $REMOTE ]]; then
+    REMOTE_ARGS=(-e "$(printf '%q ' "${SSH[@]}")" --rsync-path="rsync --fake-super")
+  fi
+}
+
+# --- snapshots -------------------------------------------------------------------
+
+LIST_SNIPPET='cd "$1" 2>/dev/null || exit 0
+for d in *; do if [[ -d $d && ! -L $d && $d =~ $2 ]]; then printf "%s\n" "$d"; fi; done'
+
+# Fill SNAPSHOTS with snapshot names, oldest first. Only names matching the
+# pattern count, so nothing else in DEST is ever listed, let alone deleted.
+read_snapshots() {
+  local listing
+  listing=$(on_dest "$LIST_SNIPPET" "$DEST_PATH" "$STAMP_RE") || die 1 "cannot list $DEST"
+  SNAPSHOTS=()
+  # mapfile on an empty here-string would create one empty element.
+  if [[ -n $listing ]]; then
+    mapfile -t SNAPSHOTS <<<"$listing"
+  fi
+}
+
+new_stamp() {
+  # OPSKIT_STAMP lets tests take several snapshots within one second.
+  if [[ -n ${OPSKIT_STAMP:-} ]]; then
+    [[ $OPSKIT_STAMP =~ $STAMP_RE ]] || die 2 "invalid OPSKIT_STAMP: $OPSKIT_STAMP"
+    printf '%s\n' "$OPSKIT_STAMP"
+  else
+    date -u +%Y%m%dT%H%M%SZ
+  fi
+}
+
+# Delete the oldest snapshots beyond KEEP. PENDING counts a snapshot that a dry
+# run would have created.
+prune() {
+  local pending=${1:-0} excess i
+  read_snapshots
+  excess=$((${#SNAPSHOTS[@]} + pending - KEEP))
+  for ((i = 0; i < excess && i < ${#SNAPSHOTS[@]}; i++)); do
+    if ((DRY_RUN)); then
+      log "dry run: would delete snapshot ${SNAPSHOTS[i]}"
+    else
+      log "deleting snapshot ${SNAPSHOTS[i]} (KEEP=$KEEP)"
+      on_dest 'rm -rf -- "$1/$2"' "$DEST_PATH" "${SNAPSHOTS[i]}" ||
+        die 1 "cannot delete snapshot ${SNAPSHOTS[i]}"
+    fi
+  done
+}
+
+cleanup() {
+  local rc=$?
+  if [[ -n ${CLEANUP_PARTIAL:-} ]]; then
+    log "removing unfinished snapshot $CLEANUP_PARTIAL.partial"
+    on_dest 'rm -rf -- "$1/$2.partial"' "$DEST_PATH" "$CLEANUP_PARTIAL" || true
+  fi
+  if [[ -n ${TMP_DIR:-} ]]; then
+    rm -rf -- "$TMP_DIR"
+  fi
+  exit "$rc"
+}
+
+# --- commands --------------------------------------------------------------------
+
+cmd_run() {
+  # One backup at a time: a slow run must not overlap with the next timer.
+  # The lock is released by the kernel when the process exits, even on kill -9.
+  exec 9>>"$LOCK_FILE" || die 1 "cannot open lock file $LOCK_FILE"
+  flock -n 9 || die 75 "another backup is running (lock $LOCK_FILE)"
+
+  local stamp latest="" name
+  stamp=$(new_stamp)
+  read_snapshots
+  for name in "${SNAPSHOTS[@]}"; do
+    [[ $name != "$stamp" ]] || die 1 "snapshot $stamp already exists"
+  done
+  # ${SNAPSHOTS[-1]} on an empty array is an error under set -u: check first.
+  if ((${#SNAPSHOTS[@]} > 0)); then
+    latest=${SNAPSHOTS[-1]}
+  fi
+
+  # -a: permissions, times, symlinks, owners; -H: hard links inside the sources;
+  # --relative: keep full paths (/etc -> <snapshot>/etc), so sources never collide.
+  local args=(-aH --numeric-ids --delete --relative) pattern
+  for pattern in "${EXCLUDES[@]}"; do
+    args+=(--exclude="$pattern")
+  done
+  # Files identical to the previous snapshot become hard links to it.
+  if [[ -n $latest ]]; then
+    args+=(--link-dest="$DEST_PATH/$latest")
+  fi
+  remote_rsync_args
+  args+=("${REMOTE_ARGS[@]}" "${RSYNC_EXTRA[@]}")
+  local target="$DEST_PATH/$stamp.partial/"
+  if [[ -n $REMOTE ]]; then
+    target="$REMOTE:$target"
+  fi
+
+  local rc=0
+  if ((DRY_RUN)); then
+    log "dry run: would create snapshot $stamp in $DEST${latest:+ (hard links to $latest)}"
+    local stats
+    stats=$(rsync --dry-run --stats "${args[@]}" "${SOURCES[@]}" "$target" 2>&1) || rc=$?
+    if ((rc != 0 && rc != 24)); then
+      printf '%s\n' "$stats" >&2
+      die 1 "rsync --dry-run failed (exit $rc)"
+    fi
+    grep -E '^(Number of regular files transferred|Total transferred file size):' <<<"$stats" || true
+    prune 1
+    return 0
+  fi
+
+  # Never write into the final name: a snapshot only gets its name once complete,
+  # so an interrupted run can never look like a good backup.
+  local stale_snippet='mkdir -p -- "$1"
+for d in "$1"/*.partial; do
+  if [[ -d $d && ${d##*/} =~ $2 ]]; then rm -rf -- "$d"; fi
+done'
+  on_dest "$stale_snippet" "$DEST_PATH" "$PARTIAL_RE" || die 1 "cannot prepare $DEST"
+  CLEANUP_PARTIAL=$stamp
+  log "creating snapshot $stamp in $DEST${latest:+ (hard links to $latest)}"
+  rsync "${args[@]}" "${SOURCES[@]}" "$target" || rc=$?
+  if ((rc == 24)); then
+    # Files that disappeared while rsync ran (temp files, rotated logs): normal on a live system.
+    log "warning: some files vanished during the backup (rsync exit 24)"
+  elif ((rc != 0)); then
+    die 1 "rsync failed (exit $rc)"
+  fi
+
+  on_dest 'mv -T -- "$1/$2.partial" "$1/$2" && ln -sfn -- "$2" "$1/latest"' \
+    "$DEST_PATH" "$stamp" || die 1 "cannot finish snapshot $stamp"
+  CLEANUP_PARTIAL=""
+  log "snapshot $stamp done"
+  prune
+}
+
+cmd_list() {
+  read_snapshots
+  if ((${#SNAPSHOTS[@]} == 0)); then
+    log "no snapshots in $DEST"
+    return 0
+  fi
+  # du counts each inode once per run: the first snapshot shows its full size,
+  # each later one only what it adds. Small numbers prove the hard links work.
+  on_dest 'cd "$1" && shift && du -shc -- "$@"' "$DEST_PATH" "${SNAPSHOTS[@]}"
+}
+
+cmd_verify() {
+  local count=${1:-20}
+  [[ $count =~ ^[1-9][0-9]*$ ]] || die 2 "verify: N must be a positive integer: $count"
+  read_snapshots
+  ((${#SNAPSHOTS[@]} > 0)) || die 1 "no snapshot to verify in $DEST"
+  local latest=${SNAPSHOTS[-1]}
+
+  TMP_DIR=$(mktemp -d)
+  local list=$TMP_DIR/files restore=$TMP_DIR/restore
+  # Note: file names containing a newline are not supported by this sample list.
+  on_dest 'cd "$1/$2" && find . -type f -print0 | shuf -z -n "$3" | tr "\0" "\n"' \
+    "$DEST_PATH" "$latest" "$count" >"$list" || die 1 "cannot list files in $latest"
+  [[ -s $list ]] || die 1 "snapshot $latest contains no files"
+
+  # A backup is only as good as its restore: restore the sample the same way a
+  # real restore would, then compare.
+  mkdir "$restore"
+  remote_rsync_args
+  local src="$DEST_PATH/$latest/"
+  if [[ -n $REMOTE ]]; then
+    src="$REMOTE:$src"
+  fi
+  rsync -a "${REMOTE_ARGS[@]}" --files-from="$list" "$src" "$restore/" ||
+    die 1 "restoring the sample from $latest failed"
+
+  local match=0 changed=0 deleted=0 bad=0 rel live copy
+  while IFS= read -r rel; do
+    rel=${rel#./}
+    live=/$rel
+    copy=$restore/$rel
+    if [[ ! -f $copy ]]; then
+      log "BAD: not restored: $live"
+      bad=$((bad + 1))
+    elif [[ ! -e $live ]]; then
+      deleted=$((deleted + 1))
+    elif [[ $(stat -c %Y -- "$live") != "$(stat -c %Y -- "$copy")" ]]; then
+      changed=$((changed + 1)) # modified after the snapshot: nothing to compare
+    elif [[ $(sha256sum <"$live") == "$(sha256sum <"$copy")" ]]; then
+      match=$((match + 1))
+    else
+      # Same mtime but different content: the snapshot (or the disk) is corrupt.
+      log "BAD: content differs: $live"
+      bad=$((bad + 1))
+    fi
+  done <"$list"
+
+  log "verify $latest: $match match, $changed changed since backup," \
+    "$deleted deleted since backup, $bad bad"
+  ((bad == 0)) || exit 1
+}
+
+# --- main ------------------------------------------------------------------------
+
+CONFIG=/etc/opskit/backup.conf
+DRY_RUN=0
+COMMAND=""
+ARGS=()
+# Options may come before or after the command.
+while (($# > 0)); do
+  case $1 in
+    -c | --config)
+      (($# >= 2)) || die 2 "$1 needs a file"
+      CONFIG=$2
+      shift 2
+      ;;
+    --config=*)
+      CONFIG=${1#*=}
+      shift
+      ;;
+    -n | --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    -V | --version)
+      echo "$PROG $VERSION"
+      exit 0
+      ;;
+    -*)
+      usage >&2
+      die 2 "unknown option: $1"
+      ;;
+    *)
+      if [[ -z $COMMAND ]]; then
+        COMMAND=$1
+      else
+        ARGS+=("$1")
+      fi
+      shift
+      ;;
+  esac
+done
+
+case $COMMAND in
+  run | list) ((${#ARGS[@]} == 0)) || die 2 "$COMMAND takes no arguments" ;;
+  verify) ((${#ARGS[@]} <= 1)) || die 2 "verify takes at most one argument" ;;
+  "")
+    usage >&2
+    exit 2
+    ;;
+  *)
+    usage >&2
+    die 2 "unknown command: $COMMAND"
+    ;;
+esac
+
+CLEANUP_PARTIAL=""
+TMP_DIR=""
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+load_config
+case $COMMAND in
+  run) cmd_run ;;
+  list) cmd_list ;;
+  verify) cmd_verify "${ARGS[@]}" ;;
+esac
