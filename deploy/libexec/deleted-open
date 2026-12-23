@@ -1,0 +1,27 @@
+#!/bin/bash
+# Root helper for the opskit deleted_open check.
+#
+# Installed root-owned 0755 as /usr/local/libexec/opskit/deleted-open and allowed
+# for the opskit user by exactly one sudoers line:
+#   opskit ALL=(root) NOPASSWD: /usr/local/libexec/opskit/deleted-open
+# It takes no arguments and sets its own PATH, so sudo grants nothing more than
+# this read-only scan (not a shell, not other commands).
+#
+# The scan below must stay identical to SCAN in src/opskit/checks/deleted_open.py;
+# a test checks that.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+if [ "$#" -ne 0 ]; then
+  echo "usage: deleted-open (no arguments)" >&2
+  exit 2
+fi
+
+echo '# root'
+find /proc/[0-9]*/fd -lname '*(deleted)' 2>/dev/null | while read -r fd; do
+  size=$(stat -L -c %s "$fd" 2>/dev/null) || continue
+  pid=${fd#/proc/}; pid=${pid%%/*}
+  comm=$(cat "/proc/$pid/comm" 2>/dev/null)
+  printf '%s\t%s\t%s\t%s\n' "$pid" "$comm" "$size" "$(readlink "$fd")"
+done

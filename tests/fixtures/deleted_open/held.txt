@@ -1,0 +1,5 @@
+# root
+2210	java	2147483648	/var/lib/app/cache.bin (deleted)
+2211	java	2147483648	/var/lib/app/cache.bin (deleted)
+2211	java	2147483648	/var/lib/app/cache.bin (deleted)
+731	nginx	52428800	/var/log/nginx/access.log.1 (deleted)

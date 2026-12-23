@@ -1,0 +1,5 @@
+now 1767225600
+cert	/etc/ssl/ok.pem	1775001600
+cert	/etc/ssl/expired.pem	1766620800
+cert	/etc/ssl/soon.pem	1767657600
+cert	/etc/ssl/broken.pem	ERROR
