@@ -8,8 +8,8 @@ from . import __version__
 from .checks import ALL
 from .checks.base import Status
 from .report import as_json, as_table, overall
-from .runner import run_checks
-from .transport import run_local
+from .runner import run_host
+from .transport import local_runner
 
 
 def parse_overrides(items: list[str]) -> dict[str, dict[str, float]]:
@@ -61,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    results = run_checks(run_local, names, overrides)
+    # Temporary wiring (phase 2): --local only; inventory mode comes in phase 4.
+    results = run_host(local_runner(), names, overrides=overrides)
     host = socket.gethostname()
     if args.json:
         print(as_json(host, results))
